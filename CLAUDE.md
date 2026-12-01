@@ -48,7 +48,7 @@ One process. `run.py` starts uvicorn on `src.web.app:app`. Its `lifespan` starts
 
 **Sizing and money rules** live in `risk.py` (allocation, `validate_buy_order`, caps) and `fees.py` (per-broker fees, round-trip viability). Base currency is EUR; conversion is in `src/data/currency.py`. `WHOLE_SHARES_ONLY` defaults to `True`, but a validator in `config/settings.py` flips it to `False` for `trading212` (fractional shares) unless set explicitly.
 
-**LLM access**: `LLMClient` in `src/agents/base.py`. `LLM_PROVIDER` is `antigravity` (default; shells out to the `agy` CLI), `gemini` or `openai`. Agents merge LLM output over deterministic reports (`merge_llm_report`), so a failed LLM call degrades rather than breaks evaluation. Tests must not depend on a live LLM.
+**LLM access**: `LLMClient` in `src/agents/base.py`. `LLM_PROVIDER` is `antigravity` (default; shells out to the `agy` CLI with `--model AGY_MODEL`, default "Gemini Hydrogen"), `gemini` or `openai`. Agents merge LLM output over deterministic reports (`merge_llm_report`), so a failed LLM call degrades rather than breaks evaluation. Tests must not depend on a live LLM.
 
 **Agent memory** (`src/memory/`, SQLite `data/memory.db`): `AgentMemoryStore` holds memory atoms and a code graph. `ColdStartEngine` builds the prompt context the committee injects. It runs in-app via `memory_router`, or standalone via `scripts/start-memory-server.sh`. Every closed trade, shadow and main, is also written as an outcome atom by `src/memory/outcomes.py`; main-bot writes run off the sell's lock, and shadow outcomes stay out of cold-start loadouts.
 

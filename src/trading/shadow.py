@@ -1058,9 +1058,36 @@ class ShadowPortfolios:
                         "followed_main": bool(p.followed_main),
                         "closed_at": p.closed_at.strftime("%Y-%m-%d %H:%M") if p.closed_at else "",
                     } for p in closed[:10]],
+                    "best_closed": max(({"ticker": p.ticker, "realized_pnl_pct": p.realized_pnl_pct}
+                                        for p in closed if p.realized_pnl_pct is not None),
+                                       key=lambda x: x["realized_pnl_pct"], default=None),
                     "history": history,
                 })
         return result
+
+    async def leaders(self, main_summary: Dict[str, Any], main_is_live: bool, top: int = 3) -> List[Dict[str, Any]]:
+        """Best shadows by return since their own start, with each one's best winner, for the daily review."""
+        comp = await self.get_comparison(main_summary, main_is_live)
+        rows = []
+        for s in comp["strategies"]:
+            results = [(p["ticker"], p["unrealized_pnl_pct"]) for p in s["open_positions"]]
+            if s["best_closed"]:
+                results.append((s["best_closed"]["ticker"], s["best_closed"]["realized_pnl_pct"]))
+            best = max(results, key=lambda r: r[1], default=None)
+            rows.append({
+                "key": s["key"],
+                "label": s["label"],
+                "return_pct": s["return_pct"],
+                "main_return_pct": s["main_same_period"]["return_pct"],
+                "realized_pnl_eur": s["realized_pnl_eur"],
+                "closed_trades": s["closed_trades"],
+                "win_rate_pct": s["win_rate_pct"],
+                "open_positions": len(s["open_positions"]),
+                "best_ticker": best[0] if best and best[1] > 0 else None,
+                "best_pct": round(best[1], 2) if best and best[1] > 0 else None,
+            })
+        rows.sort(key=lambda r: r["return_pct"], reverse=True)
+        return rows[:top]
 
     async def reset(self, strategy_key: str) -> bool:
         """Wipes one shadow portfolio's simulated state; it restarts with fresh capital on the next check."""

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # LLM Settings
     LLM_PROVIDER: str = "antigravity"  # "antigravity", "gemini", or "openai"
     AGY_CLI_PATH: Optional[str] = None
+    # Model the agy CLI runs for every committee call; the name as `agy models` lists it. Empty = agy default.
+    AGY_MODEL: str = "Gemini Hydrogen"
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-flash-latest"
     OPENAI_API_KEY: Optional[str] = None

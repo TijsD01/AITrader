@@ -2713,10 +2713,25 @@ async function loadMarketReview(market = null) {
           </div>`;
         }).join('') + '</div>');
 
+    // Older digests have no shadow_leaders; no shadows enabled gives an empty list. Both skip the block.
+    const leaders = (data.portfolio_state && data.portfolio_state.shadow_leaders) || [];
+    const pct = v => `${Number(v) > 0 ? '+' : ''}${num(v, 1)}%`;
+    const shadowHtml = leaders.length === 0 ? '' : block('Best shadows', `<div class="set-help mb-2">Simulation only, each since its own start.</div>
+      <div class="ui-list">` + leaders.map((r, i) => {
+        const main = r.main_return_pct;
+        const beats = main != null && Number(r.return_pct) > Number(main);
+        return `<div class="p-3.5 space-y-1">
+          <div class="flex items-baseline justify-between gap-3"><span class="min-w-0 truncate text-slate-50 font-semibold">${i + 1}. ${beats ? '🏆 ' : ''}${esc(r.label)}</span>
+            <span class="ui-num shrink-0 ${Number(r.return_pct) >= 0 ? 'ui-gain' : 'ui-loss'}">${esc(pct(r.return_pct))}</span></div>
+          <div class="ui-faint text-[13px] ui-num">${main === null || main === undefined ? '' : `main bot ${esc(pct(main))} · `}${esc(r.closed_trades)} closed · ${esc(signedEur(r.realized_pnl_eur))}${r.win_rate_pct === null || r.win_rate_pct === undefined ? '' : ` · ${esc(num(r.win_rate_pct, 0))}% wins`} · ${esc(r.open_positions)} open</div>
+          ${r.best_ticker ? `<div class="adv-prose">Best winner: <span class="ui-num text-slate-50 font-semibold">${tickerLink(r.best_ticker)}</span> <span class="ui-num ui-gain">${esc(pct(r.best_pct))}</span></div>` : ''}
+        </div>`;
+      }).join('') + '</div>');
+
     if (contentEl) {
       contentEl.removeAttribute('data-loading');
       contentEl.dataset.loaded = '1';
-      contentEl.innerHTML = summaryHtml + holdingsHtml + picksHtml;
+      contentEl.innerHTML = summaryHtml + holdingsHtml + picksHtml + shadowHtml;
     }
 
     if (textContainer && textDetails && data.review_text) {

@@ -684,6 +684,11 @@ class TradingScheduler:
             # 5. Send Full Telegram Report
             updated_summary = await paper_broker.get_portfolio_summary()
             positions = await paper_broker.get_positions()
+            try:
+                shadow_leaders = await shadow_portfolios.leaders(updated_summary, get_active_broker() is live_broker)
+            except Exception as e:
+                logger.warning(f"Shadow leaders for {market} review unavailable: {e}")
+                shadow_leaders = []
             review_text = ""
             if session.upper() in ("OPEN", "MANUAL_SCAN", "REVIEW"):
                 review_text = await telegram_bot.notify_market_open(
@@ -694,7 +699,8 @@ class TradingScheduler:
                     comparison=comparison,
                     armed_triggers=armed_triggers,
                     positions=positions,
-                    target_chat_id=target_chat_id
+                    target_chat_id=target_chat_id,
+                    shadow_leaders=shadow_leaders
                 )
             else:
                 review_text = await telegram_bot.notify_market_close(
@@ -703,7 +709,8 @@ class TradingScheduler:
                     closed_trades_today=executed_trades,
                     portfolio=updated_summary,
                     comparison=comparison,
-                    target_chat_id=target_chat_id
+                    target_chat_id=target_chat_id,
+                    shadow_leaders=shadow_leaders
                 )
 
             # 6. Archive Market Digest with portfolio state and generated review text
@@ -718,7 +725,7 @@ class TradingScheduler:
                 headline=headline,
                 content=content,
                 top_picks=reports,
-                portfolio_state={**updated_summary, "positions": positions},
+                portfolio_state={**updated_summary, "positions": positions, "shadow_leaders": shadow_leaders},
                 review_text=review_text or content
             )
         except Exception as session_err:

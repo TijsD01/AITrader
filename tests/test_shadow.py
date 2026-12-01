@@ -152,6 +152,7 @@ async def test_trigger_fill_trailing_stop_and_exit(shadows):
     agg = comparison["strategies"][0]
     assert agg["key"] == "aggressive"
     assert agg["closed_trades"] == 1 and agg["wins"] == 1
+    assert agg["best_closed"]["ticker"] == "SHD.AS" and agg["best_closed"]["realized_pnl_pct"] > 0
     assert agg["total_value_eur"] == agg["cash_eur"] > 10000.0
     assert agg["main_same_period"]["return_pct"] == 0.0
 

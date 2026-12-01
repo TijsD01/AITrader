@@ -222,6 +222,28 @@ class TelegramAssistant:
         return "\n".join(lines)
 
     @staticmethod
+    def _shadow_section(leaders: Optional[List[Dict[str, Any]]]) -> str:
+        """Best shadow strategies since their start, next to the main bot over the same period. Empty without shadows."""
+        from src.data.review_tracker import fmt_eur, fmt_pct
+        if not leaders:
+            return ""
+        lines = []
+        for idx, r in enumerate(leaders, 1):
+            main = r.get("main_return_pct")
+            line = (
+                f"{idx}. {'🏆' if main is not None and r['return_pct'] > main else '🧪'} <b>{html.escape(str(r['label']))}</b> "
+                f"<b>{fmt_pct(r['return_pct'])}</b>"
+                + (f" (hoofdbot {fmt_pct(main)})" if main is not None else "")
+                + f"\n   {r['closed_trades']} gesloten · {fmt_eur(r['realized_pnl_eur'], signed=True)}"
+                + (f" · {fmt_pct(r['win_rate_pct'], 0).lstrip('+')} raak" if r.get("win_rate_pct") is not None else "")
+                + f" · {r['open_positions']} open"
+            )
+            if r.get("best_ticker"):
+                line += f"\n   Beste winnaar: <b>{html.escape(str(r['best_ticker']))}</b> {fmt_pct(r['best_pct'])}"
+            lines.append(line)
+        return "\n\n🧪 <b>Beste shadows</b> <i>(simulatie, sinds start)</i>\n" + "\n".join(lines)
+
+    @staticmethod
     def _pick_status_nl(r: Dict[str, Any], trade: Optional[Dict[str, Any]], trig: Optional[Dict[str, Any]], min_score: int) -> str:
         """What the bot did with this pick, in plain Dutch."""
         from src.data.review_tracker import fmt_eur, fmt_num
@@ -253,7 +275,8 @@ class TelegramAssistant:
         comparison: Optional[Dict[str, Any]] = None,
         armed_triggers: Optional[List[Dict[str, Any]]] = None,
         positions: Optional[List[Dict[str, Any]]] = None,
-        target_chat_id: Optional[Union[int, str]] = None
+        target_chat_id: Optional[Union[int, str]] = None,
+        shadow_leaders: Optional[List[Dict[str, Any]]] = None
     ) -> str:
         """Sends the opening review: summary first, then holdings, picks and last week."""
         from src.data.review_tracker import review_tracker, fmt_eur, fmt_num, fmt_date_nl
@@ -312,6 +335,7 @@ class TelegramAssistant:
             f"🎯 <b>Kansen vandaag</b>\n"
             f"<i>Score = hoe zeker de AI-commissie is (0-100). Vanaf {min_score} zet de bot een koopopdracht klaar.</i>\n\n"
             f"{picks_text}"
+            f"{self._shadow_section(shadow_leaders)}"
             f"{comparison_section}\n\n"
             f"⏭️ Volgende update: <b>{next_info['formatted']}</b>"
         )
@@ -327,7 +351,8 @@ class TelegramAssistant:
         closed_trades_today: List[Dict[str, Any]],
         portfolio: Dict[str, Any],
         comparison: Optional[Dict[str, Any]] = None,
-        target_chat_id: Optional[Union[int, str]] = None
+        target_chat_id: Optional[Union[int, str]] = None,
+        shadow_leaders: Optional[List[Dict[str, Any]]] = None
     ) -> str:
         """Sends the closing review: summary first, then holdings, closed trades and last week."""
         from src.data.review_tracker import review_tracker, fmt_eur, fmt_pct, fmt_date_nl
@@ -362,6 +387,7 @@ class TelegramAssistant:
             f"{holdings_text}\n\n"
             f"💰 <b>Vandaag gesloten</b>\n"
             f"{closed_text}"
+            f"{self._shadow_section(shadow_leaders)}"
             f"{comparison_section}\n\n"
             f"⏭️ Volgende update: <b>{next_info['formatted']}</b>"
         )

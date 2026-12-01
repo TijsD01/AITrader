@@ -122,8 +122,10 @@ class LLMClient:
         try:
             # shortcut: retries a crash of the spawned child before exec (rc<0), not the root Python/glibc spawn bug; upgrade when the crash is fixed at the source
             for attempt in range(3):
+                model_args = ["--model", settings.AGY_MODEL] if settings.AGY_MODEL else []
                 proc = await asyncio.create_subprocess_exec(
                     agy_bin,
+                    *model_args,
                     "--disable-slash-commands",
                     "--print",
                     prompt,
