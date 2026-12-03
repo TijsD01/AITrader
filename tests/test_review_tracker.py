@@ -496,3 +496,14 @@ def test_next_session_skips_exchange_holidays():
     # Easter Monday: Euronext shut, New York open
     s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 4, 6, 8, 0, tzinfo=tz))
     assert (s["market"], s["session"]) == ("US", "OPEN") and s["formatted"] == "🇺🇸 US-opening om 15:30 CET"
+
+
+def test_next_session_exact_strings():
+    tz = ZoneInfo(settings.TIMEZONE)
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 14, 22, 30, tzinfo=tz))
+    assert s["formatted"] == "🇪🇺 EU-opening morgen om 09:00 CET" and s["title"] == "EU-opening (morgen)"
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 19, 14, 0, tzinfo=tz))
+    assert s["formatted"] == "🇪🇺 EU-opening maandag om 09:00 CET" and s["title"] == "EU-opening (maandag)"
+    # A UTC clock is read as Amsterdam time: 07:30 UTC is 09:30 CEST, after the EU open
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 14, 7, 30, tzinfo=datetime.timezone.utc))
+    assert s["formatted"] == "🇪🇺 EU-halverwege om 13:00 CET"

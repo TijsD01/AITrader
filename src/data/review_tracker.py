@@ -81,6 +81,8 @@ class ReviewTracker:
             now_dt = datetime.datetime.now(tz)
         elif now_dt.tzinfo is None:
             now_dt = now_dt.replace(tzinfo=tz)
+        else:
+            now_dt = now_dt.astimezone(tz)
 
         for offset in range(14):
             day = now_dt.date() + datetime.timedelta(days=offset)
