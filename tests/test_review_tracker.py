@@ -14,9 +14,11 @@ async def test_next_session_schedule_cycle():
     """
     Verifies that get_next_session_info returns the exact upcoming session
     according to CET schedule:
-    - 09:00 CET: EU Open -> Next is 🇺🇸 US Open at 15:30 CET (fixes reported bug)
+    - 09:00 CET: EU Open -> Next is 🇪🇺 EU Midday at 13:00 CET
+    - 13:00 CET: EU Midday -> Next is 🇺🇸 US Open at 15:30 CET
     - 15:30 CET: US Open -> Next is 🇪🇺 EU Close at 17:30 CET
-    - 17:30 CET: EU Close -> Next is 🇺🇸 US Close at 22:00 CET
+    - 17:30 CET: EU Close -> Next is 🇺🇸 US Midday at 18:45 CET
+    - 18:45 CET: US Midday -> Next is 🇺🇸 US Close at 22:00 CET
     - 22:00 CET: US Close -> Next is 🇪🇺 EU Open tomorrow at 09:00 CET
     """
     tz = ZoneInfo(settings.TIMEZONE)
@@ -28,8 +30,13 @@ async def test_next_session_schedule_cycle():
     assert s1["session"] == "OPEN"
     assert "09:00 CET" in s1["formatted"]
 
-    # 2. Right after EU Open (09:10 CET) -> Next MUST be US Open at 15:30 CET!
-    t2 = datetime.datetime(2026, 9, 7, 9, 10, tzinfo=tz)
+    # 2. Right after EU Open (09:10 CET) -> Next is EU Midday at 13:00 CET
+    s_mid = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 7, 9, 10, tzinfo=tz))
+    assert (s_mid["market"], s_mid["session"]) == ("EU", "MIDDAY")
+    assert "13:00 CET" in s_mid["formatted"]
+
+    # 2b. After EU Midday (13:10 CET) -> Next is US Open at 15:30 CET
+    t2 = datetime.datetime(2026, 9, 7, 13, 10, tzinfo=tz)
     s2 = ReviewTracker.get_next_session_info(t2)
     assert s2["market"] == "US"
     assert s2["session"] == "OPEN"
@@ -43,8 +50,13 @@ async def test_next_session_schedule_cycle():
     assert s3["session"] == "CLOSE"
     assert "17:30 CET" in s3["formatted"]
 
-    # 4. Evening after EU Close (18:00 CET) -> Next is US Close at 22:00 CET
-    t4 = datetime.datetime(2026, 9, 7, 18, 0, tzinfo=tz)
+    # 4. Evening after EU Close (18:00 CET) -> Next is US Midday at 18:45 CET (12:45 New York)
+    s_us_mid = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 7, 18, 0, tzinfo=tz))
+    assert (s_us_mid["market"], s_us_mid["session"]) == ("US", "MIDDAY")
+    assert "18:45 CET" in s_us_mid["formatted"]
+
+    # 4b. After US Midday (19:00 CET) -> Next is US Close at 22:00 CET
+    t4 = datetime.datetime(2026, 9, 7, 19, 0, tzinfo=tz)
     s4 = ReviewTracker.get_next_session_info(t4)
     assert s4["market"] == "US"
     assert s4["session"] == "CLOSE"
@@ -80,7 +92,9 @@ async def test_next_session_schedule_cycle():
 
     # 9. Reviews sent at their own trigger time must point to the following session
     s_eu_close = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 7, 17, 30, 20, tzinfo=tz))
-    assert (s_eu_close["market"], s_eu_close["session"]) == ("US", "CLOSE")
+    assert (s_eu_close["market"], s_eu_close["session"]) == ("US", "MIDDAY")
+    s_us_mid_at = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 7, 18, 45, 20, tzinfo=tz))
+    assert (s_us_mid_at["market"], s_us_mid_at["session"]) == ("US", "CLOSE")
     s_us_close = ReviewTracker.get_next_session_info(datetime.datetime(2026, 9, 7, 22, 0, 20, tzinfo=tz))
     assert (s_us_close["market"], s_us_close["session"]) == ("EU", "OPEN")
     assert "morgen" in s_us_close["formatted"]
@@ -443,11 +457,13 @@ async def test_run_market_session_candidate_selection_anti_overlap():
 def test_next_session_us_times_follow_new_york_dst():
     """EU is on winter time from 2026-10-25, US only from 2026-11-01: US opens 14:30 CET that week."""
     tz = ZoneInfo(settings.TIMEZONE)
-    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 10, 26, 10, 0, tzinfo=tz))
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 10, 26, 13, 30, tzinfo=tz))
     assert s["market"] == "US" and "14:30 CET" in s["formatted"]
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 10, 26, 17, 35, tzinfo=tz))
+    assert s["session"] == "MIDDAY" and "17:45 CET" in s["formatted"]
     s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 10, 26, 18, 0, tzinfo=tz))
     assert s["market"] == "US" and "21:00 CET" in s["formatted"]
-    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 11, 2, 10, 0, tzinfo=tz))
+    s = ReviewTracker.get_next_session_info(datetime.datetime(2026, 11, 2, 13, 30, tzinfo=tz))
     assert "15:30 CET" in s["formatted"]
 
 
@@ -455,6 +471,7 @@ def test_digest_headline_names_manual_scan_not_an_exchange_open():
     from src.scheduler.jobs import digest_headline
     assert digest_headline("EU", "OPEN") == "🇪🇺 EU-beurs open"
     assert digest_headline("us", "CLOSE") == "🇺🇸 US-beurs dicht"
+    assert digest_headline("EU", "MIDDAY") == "🇪🇺 EU-beurs halverwege"
     assert digest_headline("ALL", "MANUAL_SCAN") == "🌍 ALL-scan"
 
 

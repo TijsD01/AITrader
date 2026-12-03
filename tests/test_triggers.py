@@ -724,6 +724,69 @@ async def test_re_debate_cancels_pending_trigger_that_no_longer_qualifies():
 
 
 @pytest.mark.asyncio
+async def test_redebate_for_one_market_skips_the_other_markets_triggers():
+    """OPEN/MIDDAY re-debate per market: an EU session never re-scores a US trigger."""
+    from unittest.mock import AsyncMock
+    from src.scheduler.jobs import trading_scheduler
+    from src.db.models import OrderTrigger
+    from sqlalchemy import delete
+    await init_db()
+    tickers = ["MKTEU.AS", "MKTUS"]
+    async with AsyncSessionLocal() as session:
+        for tk in tickers:
+            session.add(OrderTrigger(ticker=tk, name=tk, currency="EUR", trigger_type="LIMIT_PULLBACK",
+                                     target_price=98.0, current_price_at_creation=100.0, stop_loss=95.0,
+                                     take_profit=110.0, allocation_eur=500.0, consensus_score=86,
+                                     status="PENDING", is_live=False))
+        await session.commit()
+    evaluate = AsyncMock(side_effect=lambda data, total: {
+        "ticker": data["ticker"], "action": "STRONG_BUY", "consensus_score": 91,
+        "risk": {"approved": True, "take_profit_price": 110.0, "stop_loss_price": 95.0, "risk_summary": "ok"},
+        "technical": {"analysis_summary": "t"}, "fundamental": {"analysis_summary": "f"},
+        "sentiment": {"sentiment_summary": "s"}, "summary": "s", "debate_transcript": "d",
+    })
+    try:
+        with patch("src.scheduler.jobs.market_data_provider.get_stock_data",
+                   side_effect=lambda t: {"ticker": t, "name": t, "price": 100.0, "currency": "EUR"}), \
+             patch("src.scheduler.jobs.investment_committee.evaluate_ticker", evaluate), \
+             patch("src.scheduler.jobs.telegram_bot.send_message", AsyncMock()):
+            result = await trading_scheduler.refresh_pending_triggers("EU")
+        assert [c.args[0]["ticker"] for c in evaluate.await_args_list] == ["MKTEU.AS"]
+        assert result["kept"] == ["MKTEU.AS (91/100)"]
+    finally:
+        async with AsyncSessionLocal() as session:
+            await session.execute(delete(OrderTrigger).where(OrderTrigger.ticker.in_(tickers)))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_midday_session_redebates_and_close_session_scores_nothing():
+    """Scores and triggers change only while the market is open: MIDDAY re-debates, CLOSE only wraps up."""
+    from unittest.mock import AsyncMock
+    from src.scheduler.jobs import trading_scheduler
+    refresh = AsyncMock(return_value={})
+    scan = MagicMock(return_value=[])
+    notify_open, notify_close = AsyncMock(return_value=""), AsyncMock(return_value="")
+    with patch.object(trading_scheduler, "refresh_pending_triggers", refresh), \
+         patch("src.scheduler.jobs.market_scanner.load_watchlist_tickers", AsyncMock(return_value=[])), \
+         patch("src.scheduler.jobs.market_scanner.scan_universe", scan), \
+         patch("src.scheduler.jobs.review_tracker.compare_past_week_reviews", AsyncMock(return_value={})), \
+         patch("src.scheduler.jobs.review_tracker.save_session_review", AsyncMock()), \
+         patch("src.scheduler.jobs.telegram_bot.notify_market_open", notify_open), \
+         patch("src.scheduler.jobs.telegram_bot.notify_market_close", notify_close):
+        await trading_scheduler.run_market_session(market="US", session="MIDDAY")
+        refresh.assert_awaited_once_with("US")
+        scan.assert_called_once()
+        assert notify_open.await_args.kwargs["session"] == "MIDDAY"
+
+        refresh.reset_mock(); scan.reset_mock()
+        await trading_scheduler.run_market_session(market="EU", session="CLOSE")
+        refresh.assert_not_awaited()
+        scan.assert_not_called()
+        notify_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_daily_redebate_cancels_downgraded_keeps_strong_forced_and_failed():
     """Daily job: cancel a downgrade, refresh a still-strong score, reuse a fresh report, keep a forced trigger, never cancel on error."""
     from unittest.mock import AsyncMock

@@ -276,9 +276,10 @@ class TelegramAssistant:
         armed_triggers: Optional[List[Dict[str, Any]]] = None,
         positions: Optional[List[Dict[str, Any]]] = None,
         target_chat_id: Optional[Union[int, str]] = None,
-        shadow_leaders: Optional[List[Dict[str, Any]]] = None
+        shadow_leaders: Optional[List[Dict[str, Any]]] = None,
+        session: str = "OPEN"
     ) -> str:
-        """Sends the opening review: summary first, then holdings, picks and last week."""
+        """Sends the opening (or midday) review: summary first, then holdings, picks and last week."""
         from src.data.review_tracker import review_tracker, fmt_eur, fmt_num, fmt_date_nl
         next_info = review_tracker.get_next_session_info()
         flag = "🇪🇺" if market.upper() == "EU" else "🇺🇸"
@@ -326,7 +327,7 @@ class TelegramAssistant:
         comparison_section = f"\n\n{comparison['text_summary']}" if comparison and comparison.get("has_history") else ""
 
         text = (
-            f"🔔 {flag} <b>{market.upper()}-beurs open</b> · {fmt_date_nl(datetime.datetime.now())}\n\n"
+            f"🔔 {flag} <b>{market.upper()}-beurs {'halverwege' if session.upper() == 'MIDDAY' else 'open'}</b> · {fmt_date_nl(datetime.datetime.now())}\n\n"
             f"📌 <b>In het kort</b>\n"
             f"Portefeuille <b>{fmt_eur(total_val)}</b> · vrij geld {fmt_eur(cash)} ({cash_pct}%)\n"
             f"{did_line}\n\n"

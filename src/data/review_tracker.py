@@ -51,7 +51,7 @@ def fmt_date_nl(dt: datetime.datetime, with_time: bool = True) -> str:
     out = f"{NL_DAYS[dt.weekday()]} {dt.day} {NL_MONTHS[dt.month - 1]}"
     return f"{out} {dt.strftime('%H:%M')}" if with_time else out
 
-SESSION_NL = {"OPEN": "opening", "CLOSE": "slot", "REVIEW": "review", "MANUAL_SCAN": "scan"}
+SESSION_NL = {"OPEN": "opening", "MIDDAY": "halverwege", "CLOSE": "slot", "REVIEW": "review", "MANUAL_SCAN": "scan"}
 PICK_STATUS_NL = {
     "TARGET": "🎯 Doel gehaald",
     "STOP": "🛑 Stop geraakt",
@@ -94,6 +94,10 @@ class ReviewTracker:
         us_open_str = us_open_dt.strftime("%H:%M")
         us_close_str = us_close_dt.strftime("%H:%M")
         us_open_min = us_open_dt.hour * 60 + us_open_dt.minute                     # 15:30 = 930 normally
+        eu_mid_min = (settings.EU_MIDDAY_HOUR * 60) + settings.EU_MIDDAY_MINUTE    # 13:00 = 780
+        us_mid_dt = us_open_dt + (us_close_dt - us_open_dt) / 2                    # 12:45 New York
+        us_mid_str = us_mid_dt.strftime("%H:%M")
+        us_mid_min = us_mid_dt.hour * 60 + us_mid_dt.minute                        # 18:45 = 1125 normally
         eu_close_min = (settings.EU_CLOSE_HOUR * 60) + settings.EU_CLOSE_MINUTE    # 17:30 = 1050
         us_close_min = us_close_dt.hour * 60 + us_close_dt.minute                  # 22:00 = 1320 normally
 
@@ -119,6 +123,15 @@ class ReviewTracker:
                 "flag": "🇪🇺",
                 "formatted": f"🇪🇺 EU-opening om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET"
             }
+        elif time_minutes < eu_mid_min:
+            return {
+                "market": "EU",
+                "session": "MIDDAY",
+                "title": "EU-halverwege",
+                "time_str": f"{settings.EU_MIDDAY_HOUR:02d}:{settings.EU_MIDDAY_MINUTE:02d} CET",
+                "flag": "🇪🇺",
+                "formatted": f"🇪🇺 EU-halverwege om {settings.EU_MIDDAY_HOUR:02d}:{settings.EU_MIDDAY_MINUTE:02d} CET"
+            }
         elif time_minutes < us_open_min:
             return {
                 "market": "US",
@@ -136,6 +149,15 @@ class ReviewTracker:
                 "time_str": f"{settings.EU_CLOSE_HOUR:02d}:{settings.EU_CLOSE_MINUTE:02d} CET",
                 "flag": "🇪🇺",
                 "formatted": f"🇪🇺 EU-slot om {settings.EU_CLOSE_HOUR:02d}:{settings.EU_CLOSE_MINUTE:02d} CET"
+            }
+        elif time_minutes < us_mid_min:
+            return {
+                "market": "US",
+                "session": "MIDDAY",
+                "title": "US-halverwege",
+                "time_str": f"{us_mid_str} CET",
+                "flag": "🇺🇸",
+                "formatted": f"🇺🇸 US-halverwege om {us_mid_str} CET"
             }
         elif time_minutes < us_close_min:
             return {

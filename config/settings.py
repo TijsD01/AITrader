@@ -88,9 +88,7 @@ class Settings(BaseSettings):
     MIN_CONSENSUS_SCORE: int = 70           # Out of 100 to trigger auto-trade
     TRIGGER_MIN_SCORE: int = 80             # Score threshold (>= 80) to automatically arm AI price triggers
     TRIGGER_EXPIRY_DAYS: int = 7            # Pending price triggers older than this are marked EXPIRED
-    TRIGGER_REDEBATE_HOUR: int = 8          # Daily re-debate of pending triggers (TIMEZONE, Mon-Fri), before EU open
-    TRIGGER_REDEBATE_MINUTE: int = 30
-    TRIGGER_REDEBATE_SKIP_HOURS: int = 12   # Reuse a committee report younger than this instead of a new debate
+    TRIGGER_REDEBATE_SKIP_HOURS: int = 3    # Re-debate at OPEN/MIDDAY reuses a committee report younger than this; keep below the open-to-midday gap
     SCAN_REPORT_REUSE_MINUTES: int = 120    # The 30-minute opportunity scan reuses a committee report younger than this (0 = always debate)
     ENFORCE_MARKET_HOURS: bool = True       # When true, trades are strictly blocked when markets are closed
 
@@ -167,6 +165,8 @@ class Settings(BaseSettings):
     TIMEZONE: str = "Europe/Amsterdam"
     EU_OPEN_HOUR: int = 9
     EU_OPEN_MINUTE: int = 0
+    EU_MIDDAY_HOUR: int = 13                # Halfway session: fresh scores and trigger re-debate (US runs 12:45 New York)
+    EU_MIDDAY_MINUTE: int = 0
     EU_CLOSE_HOUR: int = 17
     EU_CLOSE_MINUTE: int = 30
 
