@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from config.settings import settings
 from src.screener.scanner import market_scanner
 from src.data.market import market_data_provider
-from src.data.market_hours import get_market_statuses, is_eu_ticker
+from src.data.market_hours import exchange_holiday, get_market_statuses, is_eu_ticker
 from src.agents.committee import investment_committee
 from src.trading.broker import active_broker as paper_broker, get_active_broker, active_broker, live_broker
 from src.trading.risk import derive_trigger_levels, entry_allocation_from_summary, plan_buy
@@ -324,10 +324,14 @@ class TradingScheduler:
         return price_eur <= limit
 
     async def _scheduled_market_session(self, market: str, session: str):
-        """Safeguard for scheduled cron jobs: only run on weekdays."""
+        """Safeguard for scheduled cron jobs: only run on weekdays that are not a holiday of that market's exchange."""
         now = datetime.datetime.now(ZoneInfo(settings.TIMEZONE))
         if now.weekday() > 4:
             logger.info(f"Weekend detected ({now.strftime('%A')}). Skipping scheduled {market} {session} session.")
+            return
+        holiday = exchange_holiday(market, now.date())
+        if holiday:
+            logger.info(f"{market} exchange holiday ({holiday}). Skipping scheduled {market} {session} session.")
             return
         await self.run_market_session(market=market, session=session)
 
@@ -457,7 +461,7 @@ class TradingScheduler:
                 # 1. European Market Check
                 eu_open = now.replace(hour=settings.EU_OPEN_HOUR, minute=settings.EU_OPEN_MINUTE, second=0, microsecond=0)
                 eu_close = now.replace(hour=settings.EU_CLOSE_HOUR, minute=settings.EU_CLOSE_MINUTE, second=0, microsecond=0)
-                if eu_open <= now <= eu_close:
+                if eu_open <= now <= eu_close and not exchange_holiday("EU", today_date):
                     res = await session.execute(
                         select(MarketDigest).where(
                             MarketDigest.market == "EU",
@@ -481,7 +485,7 @@ class TradingScheduler:
                 # 2. US Market Check
                 from src.data.market_hours import us_session_local
                 us_open, us_close = us_session_local(now)
-                if us_open <= now <= us_close:
+                if us_open <= now <= us_close and not exchange_holiday("US", today_date):
                     res = await session.execute(
                         select(MarketDigest).where(
                             MarketDigest.market == "US",

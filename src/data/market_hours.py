@@ -1,6 +1,9 @@
 import datetime
+from functools import lru_cache
 from zoneinfo import ZoneInfo
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, Optional
+
+import holidays
 from config.settings import settings
 from config.default_universe import EU_STOCKS
 
@@ -16,6 +19,32 @@ def is_eu_ticker(ticker: str) -> bool:
         return True
     eu_tickers = {s["ticker"].upper() for s in EU_STOCKS}
     return t in eu_tickers
+
+# Exchange holiday calendars (python-holidays, ISO MIC codes). Helsinki and Copenhagen have none there,
+# so they and suffix-less EU tickers fall back to Euronext Amsterdam. Early-close half days are not modelled.
+EXCHANGE_BY_SUFFIX = {
+    ".AS": "XAMS", ".PA": "XPAR", ".BR": "XBRU", ".LS": "XLIS", ".MI": "XMIL", ".OL": "XOSL",
+    ".DE": "XETR", ".L": "XLON", ".ST": "XSTO", ".SW": "XSWX", ".VI": "XWBO", ".MC": "XMAD",
+}
+MARKET_EXCHANGE = {"EU": "XAMS", "US": "XNYS"}
+
+
+@lru_cache(maxsize=None)
+def _calendar(exchange: str):
+    return holidays.financial_holidays(exchange)
+
+
+def ticker_exchange(ticker: str) -> str:
+    t = ticker.upper().strip()
+    if not is_eu_ticker(t):
+        return "XNYS"
+    return next((mic for sfx, mic in EXCHANGE_BY_SUFFIX.items() if t.endswith(sfx)), "XAMS")
+
+
+def exchange_holiday(exchange: str, day: datetime.date) -> Optional[str]:
+    """Holiday name when that exchange is shut all day, else None. `exchange` is a MIC or a market (EU/US)."""
+    return _calendar(MARKET_EXCHANGE.get(exchange.upper(), exchange.upper())).get(day)
+
 
 # Each exchange is evaluated in its own timezone so DST differences between the
 # US and EU (e.g. late March and the last week of October) are handled correctly.
@@ -69,6 +98,9 @@ def check_market_hours(ticker: str, now: datetime.datetime = None) -> Tuple[bool
     # 1. Weekend Check (in the exchange's own timezone)
     if weekday >= 5:  # Saturday or Sunday
         return False, f"Markets are closed on weekends ({day_name}, {current_time_str}). Next trading session opens Monday."
+    holiday = exchange_holiday(ticker_exchange(ticker), local_now.date())
+    if holiday:
+        return False, f"Market is closed today for a holiday ({holiday}, {current_time_str})."
 
     # 2. Market-specific hours check
     current_time = local_now.time()
@@ -105,7 +137,7 @@ def quotes_moving(ticker: str, now: datetime.datetime = None) -> bool:
     tz = ZoneInfo(settings.TIMEZONE)
     now = now or datetime.datetime.now(tz)
     ny = (now if now.tzinfo else now.replace(tzinfo=tz)).astimezone(ZoneInfo(US_EXCHANGE_TZ))
-    return ny.weekday() < 5 and US_EXTENDED_OPEN_LOCAL <= ny.time() <= US_EXTENDED_CLOSE_LOCAL
+    return ny.weekday() < 5 and not exchange_holiday("US", ny.date()) and US_EXTENDED_OPEN_LOCAL <= ny.time() <= US_EXTENDED_CLOSE_LOCAL
 
 
 def get_market_statuses(now: datetime.datetime = None) -> Dict[str, Any]:
@@ -122,8 +154,10 @@ def get_market_statuses(now: datetime.datetime = None) -> Dict[str, Any]:
     us_now = now.astimezone(ZoneInfo(US_EXCHANGE_TZ))
 
     eu_open_t, eu_close_t = _eu_session()
-    eu_is_open = (eu_now.weekday() < 5) and (eu_open_t <= eu_now.time() <= eu_close_t)
-    us_is_open = (us_now.weekday() < 5) and (US_OPEN_LOCAL <= us_now.time() <= US_CLOSE_LOCAL)
+    eu_holiday = exchange_holiday("EU", eu_now.date())
+    us_holiday = exchange_holiday("US", us_now.date())
+    eu_is_open = (eu_now.weekday() < 5) and not eu_holiday and (eu_open_t <= eu_now.time() <= eu_close_t)
+    us_is_open = (us_now.weekday() < 5) and not us_holiday and (US_OPEN_LOCAL <= us_now.time() <= US_CLOSE_LOCAL)
 
     # Express the US session in the configured (CET) timezone for today's DST state.
     us_open_cet, us_close_cet = us_session_local(now)
@@ -134,11 +168,13 @@ def get_market_statuses(now: datetime.datetime = None) -> Dict[str, Any]:
         "eu_market": {
             "status": "OPEN" if eu_is_open else "CLOSED",
             "is_open": eu_is_open,
+            "holiday": eu_holiday,
             "hours": f"{eu_open_t.strftime('%H:%M')} - {eu_close_t.strftime('%H:%M')} CET"
         },
         "us_market": {
             "status": "OPEN" if us_is_open else "CLOSED",
             "is_open": us_is_open,
+            "holiday": us_holiday,
             "hours": f"{us_open_cet.strftime('%H:%M')} - {us_close_cet.strftime('%H:%M')} CET"
         }
     }

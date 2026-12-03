@@ -120,3 +120,26 @@ async def test_scheduled_session_skips_on_weekend():
         mock_dt.now.return_value = sat
         await sched._scheduled_market_session("EU", "OPEN")
         mock_run.assert_not_called()
+
+
+def test_exchange_holidays_close_only_that_exchange():
+    tz = ZoneInfo("Europe/Amsterdam")
+    christmas = datetime.datetime(2026, 12, 25, 16, 0, tzinfo=tz)
+    is_open, msg = check_market_hours("ASML.AS", now=christmas)
+    assert is_open is False and "holiday" in msg.lower()
+    assert check_market_hours("AAPL", now=christmas)[0] is False
+
+    thanksgiving = datetime.datetime(2026, 11, 26, 16, 0, tzinfo=tz)
+    assert check_market_hours("AAPL", now=thanksgiving)[0] is False
+    assert check_market_hours("ASML.AS", now=thanksgiving)[0] is True
+    status = get_market_statuses(thanksgiving)
+    assert status["us_market"]["is_open"] is False and status["us_market"]["holiday"]
+    assert status["eu_market"]["is_open"] is True and status["eu_market"]["holiday"] is None
+
+    easter_monday = datetime.datetime(2026, 4, 6, 16, 0, tzinfo=tz)
+    assert check_market_hours("ASML.AS", now=easter_monday)[0] is False
+    assert check_market_hours("AAPL", now=easter_monday)[0] is True
+
+    uk_bank_holiday = datetime.datetime(2026, 8, 31, 11, 0, tzinfo=tz)  # London shut, Amsterdam open
+    assert check_market_hours("VOD.L", now=uk_bank_holiday)[0] is False
+    assert check_market_hours("ASML.AS", now=uk_bank_holiday)[0] is True
