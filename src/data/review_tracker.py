@@ -9,11 +9,12 @@ from config.settings import settings
 from src.db.session import AsyncSessionLocal
 from src.db.models import MarketDigest
 from src.data.market import market_data_provider
-from src.data.market_hours import us_session_local
+from src.data.market_hours import exchange_holiday, us_session_local
 
 logger = logging.getLogger(__name__)
 
 NL_DAYS = ["ma", "di", "wo", "do", "vr", "za", "zo"]
+NL_WEEKDAYS = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"]
 NL_MONTHS = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
 
 
@@ -51,7 +52,7 @@ def fmt_date_nl(dt: datetime.datetime, with_time: bool = True) -> str:
     out = f"{NL_DAYS[dt.weekday()]} {dt.day} {NL_MONTHS[dt.month - 1]}"
     return f"{out} {dt.strftime('%H:%M')}" if with_time else out
 
-SESSION_NL = {"OPEN": "opening", "CLOSE": "slot", "REVIEW": "review", "MANUAL_SCAN": "scan"}
+SESSION_NL = {"OPEN": "opening", "MIDDAY": "halverwege", "CLOSE": "slot", "REVIEW": "review", "MANUAL_SCAN": "scan"}
 PICK_STATUS_NL = {
     "TARGET": "🎯 Doel gehaald",
     "STOP": "🛑 Stop geraakt",
@@ -71,90 +72,52 @@ class ReviewTracker:
     @staticmethod
     def get_next_session_info(now_dt: Optional[datetime.datetime] = None) -> Dict[str, str]:
         """
-        Calculates the exact chronological next scheduled session based on current CET time:
-        - 09:00 CET: EU Market Open -> Next: 🇺🇸 US Market Open at 15:30 CET
-        - 15:30 CET: US Market Open -> Next: 🇪🇺 European Market Close at 17:30 CET
-        - 17:30 CET: EU Market Close -> Next: 🇺🇸 US Market Close at 22:00 CET
-        - 22:00 CET: US Market Close -> Next: 🇪🇺 European Market Open tomorrow at 09:00 CET
+        The next scheduled session after now (CET): EU open 09:00, EU midday 13:00, US open 15:30,
+        EU close 17:30, US midday 18:45, US close 22:00 (US times follow New York DST).
+        Skips weekends and that market's exchange holidays, so the day before Christmas points past it.
         """
         tz = ZoneInfo(settings.TIMEZONE)
         if not now_dt:
             now_dt = datetime.datetime.now(tz)
         elif now_dt.tzinfo is None:
             now_dt = now_dt.replace(tzinfo=tz)
-
-        hour = now_dt.hour
-        minute = now_dt.minute
-        time_minutes = (hour * 60) + minute
-        weekday = now_dt.weekday()  # Monday=0, Friday=4, Saturday=5, Sunday=6
-
-        eu_open_min = (settings.EU_OPEN_HOUR * 60) + settings.EU_OPEN_MINUTE      # 09:00 = 540
-        # US times follow New York, so they shift by 1h in the DST mismatch weeks (March / late October)
-        us_open_dt, us_close_dt = us_session_local(now_dt)
-        us_open_str = us_open_dt.strftime("%H:%M")
-        us_close_str = us_close_dt.strftime("%H:%M")
-        us_open_min = us_open_dt.hour * 60 + us_open_dt.minute                     # 15:30 = 930 normally
-        eu_close_min = (settings.EU_CLOSE_HOUR * 60) + settings.EU_CLOSE_MINUTE    # 17:30 = 1050
-        us_close_min = us_close_dt.hour * 60 + us_close_dt.minute                  # 22:00 = 1320 normally
-
-        # On weekends (Sat/Sun) or Friday after US Close: Next session is Monday European Open!
-        if weekday >= 5 or (weekday == 4 and time_minutes >= us_close_min):
-            return {
-                "market": "EU",
-                "session": "OPEN",
-                "title": "EU-opening (maandag)",
-                "time_str": f"maandag om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET",
-                "flag": "🇪🇺",
-                "formatted": f"🇪🇺 EU-opening maandag om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET"
-            }
-
-        # Weekdays (Mon-Fri) chronological progression:
-        # Strict < so a review sent at its own trigger time points to the following session
-        if time_minutes < eu_open_min:
-            return {
-                "market": "EU",
-                "session": "OPEN",
-                "title": "EU-opening",
-                "time_str": f"{settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET",
-                "flag": "🇪🇺",
-                "formatted": f"🇪🇺 EU-opening om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET"
-            }
-        elif time_minutes < us_open_min:
-            return {
-                "market": "US",
-                "session": "OPEN",
-                "title": "US-opening",
-                "time_str": f"{us_open_str} CET",
-                "flag": "🇺🇸",
-                "formatted": f"🇺🇸 US-opening om {us_open_str} CET"
-            }
-        elif time_minutes < eu_close_min:
-            return {
-                "market": "EU",
-                "session": "CLOSE",
-                "title": "EU-slot",
-                "time_str": f"{settings.EU_CLOSE_HOUR:02d}:{settings.EU_CLOSE_MINUTE:02d} CET",
-                "flag": "🇪🇺",
-                "formatted": f"🇪🇺 EU-slot om {settings.EU_CLOSE_HOUR:02d}:{settings.EU_CLOSE_MINUTE:02d} CET"
-            }
-        elif time_minutes < us_close_min:
-            return {
-                "market": "US",
-                "session": "CLOSE",
-                "title": "US-slot",
-                "time_str": f"{us_close_str} CET",
-                "flag": "🇺🇸",
-                "formatted": f"🇺🇸 US-slot om {us_close_str} CET"
-            }
         else:
-            return {
-                "market": "EU",
-                "session": "OPEN",
-                "title": "EU-opening (morgen)",
-                "time_str": f"morgen om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET",
-                "flag": "🇪🇺",
-                "formatted": f"🇪🇺 EU-opening morgen om {settings.EU_OPEN_HOUR:02d}:{settings.EU_OPEN_MINUTE:02d} CET"
-            }
+            now_dt = now_dt.astimezone(tz)
+
+        for offset in range(14):
+            day = now_dt.date() + datetime.timedelta(days=offset)
+            if day.weekday() >= 5:
+                continue
+            noon = datetime.datetime.combine(day, datetime.time(12), tzinfo=now_dt.tzinfo)
+            us_open, us_close = us_session_local(noon)
+            sessions = [
+                ("EU", "OPEN", datetime.time(settings.EU_OPEN_HOUR, settings.EU_OPEN_MINUTE)),
+                ("EU", "MIDDAY", datetime.time(settings.EU_MIDDAY_HOUR, settings.EU_MIDDAY_MINUTE)),
+                ("US", "OPEN", us_open.time()),
+                ("EU", "CLOSE", datetime.time(settings.EU_CLOSE_HOUR, settings.EU_CLOSE_MINUTE)),
+                ("US", "MIDDAY", (us_open + (us_close - us_open) / 2).time()),
+                ("US", "CLOSE", us_close.time()),
+            ]
+            for market, session, at in sorted(sessions, key=lambda x: x[2]):
+                # Whole minutes: a review sent at its own trigger time points to the following session
+                if offset == 0 and (at.hour, at.minute) <= (now_dt.hour, now_dt.minute):
+                    continue
+                if exchange_holiday(market, day):
+                    continue
+                flag = "🇪🇺" if market == "EU" else "🇺🇸"
+                name = f"{market}-{SESSION_NL[session]}"
+                when = "" if offset == 0 else (
+                    "morgen" if offset == 1 and now_dt.weekday() < 5 else NL_WEEKDAYS[day.weekday()])
+                time_str = f"{when + ' om ' if when else ''}{at.strftime('%H:%M')} CET"
+                return {
+                    "market": market,
+                    "session": session,
+                    "title": f"{name} ({when})" if when else name,
+                    "time_str": time_str,
+                    "flag": flag,
+                    "formatted": f"{flag} {name} {'' if when else 'om '}{time_str}",
+                }
+        raise RuntimeError("No trading session in the next two weeks")
 
     async def save_session_review(
         self,

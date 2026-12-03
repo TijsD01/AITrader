@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from config.settings import settings
 from src.screener.scanner import market_scanner
 from src.data.market import market_data_provider
+from src.data.market_hours import exchange_holiday, get_market_statuses, is_eu_ticker
 from src.agents.committee import investment_committee
 from src.trading.broker import active_broker as paper_broker, get_active_broker, active_broker, live_broker
 from src.trading.risk import derive_trigger_levels, entry_allocation_from_summary, plan_buy
@@ -38,6 +39,8 @@ def digest_headline(market: str, session: str) -> str:
     flag = {"EU": "🇪🇺", "US": "🇺🇸"}.get(m, "🌍")
     if s == "MANUAL_SCAN":
         return f"{flag} {m}-scan"
+    if s == "MIDDAY":
+        return f"{flag} {m}-beurs halverwege"
     return f"{flag} {m}-beurs {'open' if s in ('OPEN', 'REVIEW') else 'dicht'}"
 
 
@@ -223,9 +226,10 @@ class TradingScheduler:
                     logger.warning(f"Could not cancel trigger #{trigger_id} for {ticker} after re-debate: {res.get('message')}")
         return cancelled
 
-    async def refresh_pending_triggers(self) -> Dict[str, List[str]]:
+    async def refresh_pending_triggers(self, market: Optional[str] = None) -> Dict[str, List[str]]:
         """
-        Daily job: re-debates every pending trigger of the active mode, so none buys on a stale verdict.
+        Runs at each market's OPEN and MIDDAY session: re-debates the pending triggers of the active mode
+        (only that market's tickers when `market` is EU or US), so none buys on a stale verdict.
         A trigger that no longer passes the arming gate is cancelled; one that still passes gets its new score
         (funding priority). A ticker debated in the last TRIGGER_REDEBATE_SKIP_HOURS reuses that report instead of
         a new LLM call, so a recent manual analysis still counts.
@@ -239,7 +243,8 @@ class TradingScheduler:
             res = await db_session.execute(
                 select(OrderTrigger.ticker, OrderTrigger.currency).where(OrderTrigger.status == "PENDING", OrderTrigger.is_live == live)
             )
-            currencies = {t.upper(): ccy for t, ccy in res.all()}
+            currencies = {t.upper(): ccy for t, ccy in res.all()
+                          if market not in ("EU", "US") or is_eu_ticker(t) == (market == "EU")}
             tickers = sorted(currencies)
             recent = await db_session.execute(
                 select(AnalysisReport).where(AnalysisReport.created_at >= since).order_by(desc(AnalysisReport.created_at))
@@ -319,10 +324,14 @@ class TradingScheduler:
         return price_eur <= limit
 
     async def _scheduled_market_session(self, market: str, session: str):
-        """Safeguard for scheduled cron jobs: only run on weekdays."""
+        """Safeguard for scheduled cron jobs: only run on weekdays that are not a holiday of that market's exchange."""
         now = datetime.datetime.now(ZoneInfo(settings.TIMEZONE))
         if now.weekday() > 4:
             logger.info(f"Weekend detected ({now.strftime('%A')}). Skipping scheduled {market} {session} session.")
+            return
+        holiday = exchange_holiday(market, now.date())
+        if holiday:
+            logger.info(f"{market} exchange holiday ({holiday}). Skipping scheduled {market} {session} session.")
             return
         await self.run_market_session(market=market, session=session)
 
@@ -402,15 +411,20 @@ class TradingScheduler:
             coalesce=True
         )
 
-        # 10. Daily trigger re-debate (before EU open, Mon-Fri): cancels pending triggers the committee no longer backs
+        # 10. Midday sessions (EU 13:00 TIMEZONE, US 12:45 New York, Mon-Fri): fresh scores and trigger re-debate halfway
         self.scheduler.add_job(
-            self.refresh_pending_triggers,
-            CronTrigger(day_of_week="mon-fri", hour=settings.TRIGGER_REDEBATE_HOUR,
-                        minute=settings.TRIGGER_REDEBATE_MINUTE, timezone=settings.TIMEZONE),
-            id="trigger_redebate",
-            misfire_grace_time=3600,
-            coalesce=True,
-            max_instances=1
+            self._scheduled_market_session,
+            CronTrigger(day_of_week="mon-fri", hour=settings.EU_MIDDAY_HOUR, minute=settings.EU_MIDDAY_MINUTE, timezone=settings.TIMEZONE),
+            args=["EU", "MIDDAY"],
+            id="eu_market_midday",
+            misfire_grace_time=3600
+        )
+        self.scheduler.add_job(
+            self._scheduled_market_session,
+            CronTrigger(day_of_week="mon-fri", hour=12, minute=45, timezone="America/New_York"),
+            args=["US", "MIDDAY"],
+            id="us_market_midday",
+            misfire_grace_time=3600
         )
 
         self.scheduler.start()
@@ -447,7 +461,7 @@ class TradingScheduler:
                 # 1. European Market Check
                 eu_open = now.replace(hour=settings.EU_OPEN_HOUR, minute=settings.EU_OPEN_MINUTE, second=0, microsecond=0)
                 eu_close = now.replace(hour=settings.EU_CLOSE_HOUR, minute=settings.EU_CLOSE_MINUTE, second=0, microsecond=0)
-                if eu_open <= now <= eu_close:
+                if eu_open <= now <= eu_close and not exchange_holiday("EU", today_date):
                     res = await session.execute(
                         select(MarketDigest).where(
                             MarketDigest.market == "EU",
@@ -471,7 +485,7 @@ class TradingScheduler:
                 # 2. US Market Check
                 from src.data.market_hours import us_session_local
                 us_open, us_close = us_session_local(now)
-                if us_open <= now <= us_close:
+                if us_open <= now <= us_close and not exchange_holiday("US", today_date):
                     res = await session.execute(
                         select(MarketDigest).where(
                             MarketDigest.market == "US",
@@ -529,9 +543,17 @@ class TradingScheduler:
         try:
             logger.info(f"Triggering scheduled session: {market} {session}")
             
-            # 1. Scan market universe (expanded candidate pool)
-            extra = await market_scanner.load_watchlist_tickers()
-            candidates = await asyncio.to_thread(market_scanner.scan_universe, market=market, limit=12, extra_tickers=extra)
+            # Only while that market is open: a manual /review at night must not re-score triggers
+            if session.upper() in ("OPEN", "MIDDAY") and \
+                    get_market_statuses().get(f"{market.lower()}_market", {}).get("is_open"):
+                await self.refresh_pending_triggers(market)
+
+            # 1. Scan market universe (expanded candidate pool). The close wrap-up debates nothing:
+            # scores and triggers only change while the market is open.
+            candidates = []
+            if session.upper() != "CLOSE":
+                extra = await market_scanner.load_watchlist_tickers()
+                candidates = await asyncio.to_thread(market_scanner.scan_universe, market=market, limit=12, extra_tickers=extra)
             summary = await paper_broker.get_portfolio_summary()
             reports = []
             executed_trades = []
@@ -634,7 +656,7 @@ class TradingScheduler:
                                 if buy_res.get("success"):
                                     open_tickers.add(ticker)
                                     report["status_type"] = "BOUGHT"
-                                    if session.upper() in ("OPEN", "MANUAL_SCAN", "REVIEW"):  # the close digest lists sells only
+                                    if session.upper() in ("OPEN", "MIDDAY", "MANUAL_SCAN", "REVIEW"):  # the close digest lists sells only
                                         executed_trades.append(buy_res)
                                 else:
                                     logger.info(f"Market entry for {ticker} not placed: {buy_res.get('message')}")
@@ -690,7 +712,7 @@ class TradingScheduler:
                 logger.warning(f"Shadow leaders for {market} review unavailable: {e}")
                 shadow_leaders = []
             review_text = ""
-            if session.upper() in ("OPEN", "MANUAL_SCAN", "REVIEW"):
+            if session.upper() in ("OPEN", "MIDDAY", "MANUAL_SCAN", "REVIEW"):
                 review_text = await telegram_bot.notify_market_open(
                     market=market,
                     reports=reports,
@@ -698,6 +720,7 @@ class TradingScheduler:
                     portfolio=updated_summary,
                     comparison=comparison,
                     armed_triggers=armed_triggers,
+                    session=session,
                     positions=positions,
                     target_chat_id=target_chat_id,
                     shadow_leaders=shadow_leaders

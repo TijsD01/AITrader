@@ -276,9 +276,10 @@ class TelegramAssistant:
         armed_triggers: Optional[List[Dict[str, Any]]] = None,
         positions: Optional[List[Dict[str, Any]]] = None,
         target_chat_id: Optional[Union[int, str]] = None,
-        shadow_leaders: Optional[List[Dict[str, Any]]] = None
+        shadow_leaders: Optional[List[Dict[str, Any]]] = None,
+        session: str = "OPEN"
     ) -> str:
-        """Sends the opening review: summary first, then holdings, picks and last week."""
+        """Sends the opening (or midday) review: summary first, then holdings, picks and last week."""
         from src.data.review_tracker import review_tracker, fmt_eur, fmt_num, fmt_date_nl
         next_info = review_tracker.get_next_session_info()
         flag = "🇪🇺" if market.upper() == "EU" else "🇺🇸"
@@ -326,7 +327,7 @@ class TelegramAssistant:
         comparison_section = f"\n\n{comparison['text_summary']}" if comparison and comparison.get("has_history") else ""
 
         text = (
-            f"🔔 {flag} <b>{market.upper()}-beurs open</b> · {fmt_date_nl(datetime.datetime.now())}\n\n"
+            f"🔔 {flag} <b>{market.upper()}-beurs {'halverwege' if session.upper() == 'MIDDAY' else 'open'}</b> · {fmt_date_nl(datetime.datetime.now())}\n\n"
             f"📌 <b>In het kort</b>\n"
             f"Portefeuille <b>{fmt_eur(total_val)}</b> · vrij geld {fmt_eur(cash)} ({cash_pct}%)\n"
             f"{did_line}\n\n"
@@ -640,6 +641,22 @@ class TelegramAssistant:
                     )
                 pos_text = "\n".join(pos_lines) if pos_lines else "No open positions currently."
 
+                # Owner's own Trading 212 buys live in UserHolding, not Position; empty unless live T212
+                from src.trading.holdings import list_holdings
+                mine = await list_holdings()
+                mine_lines = []
+                for h in mine:
+                    h_pnl, h_pct = h["unrealized_pnl_eur"], h["unrealized_pnl_pct"]
+                    h_sign = "+" if h_pnl >= 0 else ""
+                    mine_lines.append(
+                        f"• <b>{html.escape(h['ticker'])}</b>: {h['shares']:g} shs @ {h['current_price_native']} {h['currency']} "
+                        f"({h_sign}€{h_pnl:.2f} / {h_sign}{h_pct:.2f}%)"
+                    )
+                mine_text = (
+                    f"\n\n<b>My Holdings ({len(mine)}):</b> <i>bought by you, the bot never trades these</i>\n" + "\n".join(mine_lines)
+                    if mine_lines else ""
+                )
+
                 unrealized_pnl = summary.get('unrealized_pnl_eur', 0.0) or 0.0
                 total_return = summary.get('total_return_pct', 0.0) or 0.0
                 pnl_sign = "+" if unrealized_pnl >= 0 else ""
@@ -656,6 +673,7 @@ class TelegramAssistant:
                     f"• Total Return: {ret_sign}{total_return}%\n\n"
                     f"<b>Open Holdings ({summary.get('open_positions_count', len(positions))}):</b>\n"
                     f"{pos_text}"
+                    f"{mine_text}"
                 )
                 await self._reply_chat(chat_id, reply)
             except Exception as e:

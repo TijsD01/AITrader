@@ -2612,7 +2612,7 @@ async function triggerLearningCalibration() {
 
 // 8. Market Review & Next Scheduled Session Loader
 // English labels for the stored review session and pick status (Telegram has its own Dutch set in src/telegram/bot.py)
-const REVIEW_SESSION_LABEL = { OPEN: 'open', CLOSE: 'close', REVIEW: 'review', MANUAL_SCAN: 'scan' };
+const REVIEW_SESSION_LABEL = { OPEN: 'open', MIDDAY: 'midday', CLOSE: 'close', REVIEW: 'review', MANUAL_SCAN: 'scan' };
 const REVIEW_ACTION_LABEL = { STRONG_BUY: 'Strong buy', BUY: 'Buy', HOLD: 'Hold', SELL: 'Sell', STRONG_SELL: 'Strong sell' };
 
 function reviewActionLabel(action) {

@@ -781,3 +781,33 @@ def test_broker_exit_reason_classifies_fill():
     assert reason("Trading 212", pos, None) == "Closed at Trading 212 (manual sale or unknown)"
     # Trailed above entry: stop still named a stop, not a target
     assert reason("Trading 212", SimpleNamespace(stop_loss_native=110.0, take_profit_native=130.0), 109.8) == "Stop-loss hit at Trading 212"
+
+@pytest.mark.asyncio
+async def test_telegram_portfolio_shows_my_holdings():
+    """Stocks the owner bought by hand (UserHolding) show in /portfolio next to bot positions."""
+    bot = TelegramAssistant()
+    replies = []
+    bot._reply_chat = AsyncMock(side_effect=lambda cid, txt: replies.append((cid, txt)))
+    mine = [{
+        "ticker": "ASML.AS", "name": "ASML", "currency": "EUR", "shares": 2.5,
+        "avg_price_native": 600.0, "current_price_native": 650.0, "current_value_eur": 1625.0,
+        "cost_basis_eur": 1500.0, "unrealized_pnl_eur": 125.0, "unrealized_pnl_pct": 8.33,
+    }]
+    with patch("src.trading.paper.paper_broker.get_portfolio_summary", AsyncMock(return_value={})), \
+         patch("src.trading.paper.paper_broker.get_positions", AsyncMock(return_value=[])), \
+         patch("src.trading.holdings.list_holdings", AsyncMock(return_value=mine)):
+        await bot._handle_update({"message": {"chat": {"id": 12345}, "text": "/portfolio"}})
+    text = replies[0][1]
+    assert "My Holdings (1)" in text
+    assert "ASML.AS" in text and "2.5 shs" in text and "+€125.00 / +8.33%" in text
+
+
+@pytest.mark.asyncio
+async def test_telegram_portfolio_no_my_holdings_section_when_empty():
+    bot = TelegramAssistant()
+    replies = []
+    bot._reply_chat = AsyncMock(side_effect=lambda cid, txt: replies.append((cid, txt)))
+    with patch("src.trading.paper.paper_broker.get_portfolio_summary", AsyncMock(return_value={})), \
+         patch("src.trading.paper.paper_broker.get_positions", AsyncMock(return_value=[])):
+        await bot._handle_update({"message": {"chat": {"id": 12345}, "text": "/portfolio"}})
+    assert "My Holdings" not in replies[0][1]
