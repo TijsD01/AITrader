@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from config.settings import settings
 from src.screener.scanner import market_scanner
 from src.data.market import market_data_provider
-from src.data.market_hours import is_eu_ticker
+from src.data.market_hours import get_market_statuses, is_eu_ticker
 from src.agents.committee import investment_committee
 from src.trading.broker import active_broker as paper_broker, get_active_broker, active_broker, live_broker
 from src.trading.risk import derive_trigger_levels, entry_allocation_from_summary, plan_buy
@@ -539,7 +539,9 @@ class TradingScheduler:
         try:
             logger.info(f"Triggering scheduled session: {market} {session}")
             
-            if session.upper() in ("OPEN", "MIDDAY"):
+            # Only while that market is open: a manual /review at night must not re-score triggers
+            if session.upper() in ("OPEN", "MIDDAY") and \
+                    get_market_statuses().get(f"{market.lower()}_market", {}).get("is_open"):
                 await self.refresh_pending_triggers(market)
 
             # 1. Scan market universe (expanded candidate pool). The close wrap-up debates nothing:

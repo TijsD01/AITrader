@@ -767,7 +767,9 @@ async def test_midday_session_redebates_and_close_session_scores_nothing():
     refresh = AsyncMock(return_value={})
     scan = MagicMock(return_value=[])
     notify_open, notify_close = AsyncMock(return_value=""), AsyncMock(return_value="")
+    us_open = {"us_market": {"is_open": True}, "eu_market": {"is_open": False}}
     with patch.object(trading_scheduler, "refresh_pending_triggers", refresh), \
+         patch("src.scheduler.jobs.get_market_statuses", return_value=us_open), \
          patch("src.scheduler.jobs.market_scanner.load_watchlist_tickers", AsyncMock(return_value=[])), \
          patch("src.scheduler.jobs.market_scanner.scan_universe", scan), \
          patch("src.scheduler.jobs.review_tracker.compare_past_week_reviews", AsyncMock(return_value={})), \
@@ -784,6 +786,10 @@ async def test_midday_session_redebates_and_close_session_scores_nothing():
         refresh.assert_not_awaited()
         scan.assert_not_called()
         notify_close.assert_awaited_once()
+
+        # A manual OPEN review while that market is closed (night, weekend) re-scores no trigger
+        await trading_scheduler.run_market_session(market="EU", session="OPEN")
+        refresh.assert_not_awaited()
 
 
 @pytest.mark.asyncio
