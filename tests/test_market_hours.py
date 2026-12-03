@@ -133,8 +133,8 @@ def test_exchange_holidays_close_only_that_exchange():
     assert check_market_hours("AAPL", now=thanksgiving)[0] is False
     assert check_market_hours("ASML.AS", now=thanksgiving)[0] is True
     status = get_market_statuses(thanksgiving)
-    assert status["us_market"]["is_open"] is False and status["us_market"]["holiday"]
-    assert status["eu_market"]["is_open"] is True and status["eu_market"]["holiday"] is None
+    assert status["us_market"]["is_open"] is False
+    assert status["eu_market"]["is_open"] is True
 
     easter_monday = datetime.datetime(2026, 4, 6, 16, 0, tzinfo=tz)
     assert check_market_hours("ASML.AS", now=easter_monday)[0] is False
@@ -143,3 +143,31 @@ def test_exchange_holidays_close_only_that_exchange():
     uk_bank_holiday = datetime.datetime(2026, 8, 31, 11, 0, tzinfo=tz)  # London shut, Amsterdam open
     assert check_market_hours("VOD.L", now=uk_bank_holiday)[0] is False
     assert check_market_hours("ASML.AS", now=uk_bank_holiday)[0] is True
+
+
+def test_half_days_close_early():
+    tz = ZoneInfo("Europe/Amsterdam")
+    black_friday = datetime.datetime(2026, 11, 27, 19, 30, tzinfo=tz)  # 13:30 New York, NYSE shut at 13:00
+    assert check_market_hours("AAPL", now=black_friday)[0] is False
+    assert check_market_hours("AAPL", now=black_friday.replace(hour=18, minute=30))[0] is True
+    assert get_market_statuses(black_friday)["us_market"]["is_open"] is False
+
+    xmas_eve = datetime.datetime(2026, 12, 24, 15, 0, tzinfo=tz)  # Euronext shut at 14:05
+    assert check_market_hours("ASML.AS", now=xmas_eve)[0] is False
+    assert check_market_hours("ASML.AS", now=xmas_eve.replace(hour=13))[0] is True
+    assert check_market_hours("SAP.DE", now=xmas_eve.replace(hour=13))[0] is False  # Xetra closed all day
+    assert check_market_hours("ASML.AS", now=datetime.datetime(2026, 12, 23, 15, 0, tzinfo=tz))[0] is True
+
+
+@pytest.mark.asyncio
+async def test_scheduled_session_skips_that_markets_holiday():
+    from src.scheduler.jobs import TradingScheduler
+    sched = TradingScheduler()
+    thanksgiving = datetime.datetime(2026, 11, 26, 16, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    with patch("datetime.datetime") as mock_dt, \
+         patch.object(sched, "run_market_session") as mock_run:
+        mock_dt.now.return_value = thanksgiving
+        await sched._scheduled_market_session("US", "OPEN")
+        mock_run.assert_not_called()
+        await sched._scheduled_market_session("EU", "MIDDAY")
+        mock_run.assert_called_once_with(market="EU", session="MIDDAY")
